@@ -80,6 +80,19 @@ class VisorFacturaDialog(QDialog):
         v.addWidget(QLabel(f"<b>Base imponible total: {f.base_imponible:.2f} €</b>"))
         v.addWidget(QLabel(f"<b>Total descuento: {total_desc:.2f} €</b>"))
         v.addWidget(QLabel(f"<b>Total factura: {f.total_factura:.2f} €</b>"))
+        rec_imp = getattr(f, "recargo_importe", 0.0) or 0.0
+        if rec_imp and rec_imp > 0:
+            v.addWidget(QLabel(f"Recargo de equivalencia: {rec_imp:.2f} €"))
+        retencion = getattr(f, "retencion_irpf", 0.0) or getattr(f, "irpf_importe", 0.0) or 0.0
+        if retencion:
+            pct_ret = getattr(f, "retencion_pct", 0.0) or getattr(f, "irpf_porcentaje", 0.0) or 0.0
+            v.addWidget(QLabel(f"Retención IRPF ({pct_ret:g}%): −{retencion:.2f} €"))
+            tp = getattr(f, "pendiente", None)
+            if tp is None:
+                tp = getattr(f, "total_a_pagar", None)
+            if tp is None:
+                tp = f.total_factura - retencion
+            v.addWidget(QLabel(f"<b>Total a cobrar del cliente: {tp:.2f} €</b>"))
 
         # Cobros
         v.addWidget(QLabel("<b>Cobros:</b>"))
@@ -246,6 +259,8 @@ class TabFacturas(QWidget):
         lineas = conn.execute("SELECT * FROM lineas_factura WHERE factura_id=? ORDER BY orden", (fid,)).fetchall()
         desglose = conn.execute("SELECT * FROM desglose_iva_factura WHERE factura_id=?", (fid,)).fetchall()
         reg = conn.execute("SELECT qr_payload FROM registros_facturacion WHERE factura_id=? LIMIT 1", (fid,)).fetchone()
+        cobros = conn.execute("""SELECT fecha_cobro, importe, forma_pago FROM cobros
+                                 WHERE factura_id=? ORDER BY fecha_cobro, id""", (fid,)).fetchall()
         emp = conn.execute("SELECT * FROM empresa WHERE id=1").fetchone()
         conn.close()
 
@@ -258,11 +273,32 @@ class TabFacturas(QWidget):
         f.lineas = []
         for l in lineas:
             nl = LineaFactura(concepto=l["concepto"], cantidad=l["cantidad"], importe_base=l["importe_base"],
-                              porcentaje_iva=l["porcentaje_iva"], producto_id=l["producto_id"],
-                              tipo_iva_id=l["tipo_iva_id"])
-            nl.base_linea = l["base_linea"]; nl.iva_linea = l["iva_linea"]; nl.total_linea = l["total_linea"]
+                              porcentaje_iva=l["porcentaje_iva"],
+                              descuento=(l["descuento"] if "descuento" in l.keys() else 0.0),
+                              porcentaje_recargo=(l["porcentaje_recargo"] if "porcentaje_recargo" in l.keys() else 0.0),
+                              producto_id=l["producto_id"], tipo_iva_id=l["tipo_iva_id"])
+            nl.base_linea = l["base_linea"]; nl.iva_linea = l["iva_linea"]
+            nl.recargo_linea = (l["recargo_linea"] if "recargo_linea" in l.keys() else 0.0)
+            nl.total_linea = l["total_linea"]
             f.lineas.append(nl)
         f.desglose_iva = {d["porcentaje"]: (d["base"], d["cuota"]) for d in desglose}
+        f.estado_cobro = fr["estado_cobro"] if "estado_cobro" in fr.keys() else "no_cobrada"
+        f.pendiente = fr["pendiente"] if "pendiente" in fr.keys() else f.total_factura
+        # Alias de compatibilidad: el modelo del fork manda, los campos del autor se respetan si existen
+        f.irpf_porcentaje = f.retencion_pct
+        f.irpf_importe = f.retencion_irpf
+        if "irpf_porcentaje" in fr.keys() and fr["irpf_porcentaje"]:
+            f.irpf_porcentaje = fr["irpf_porcentaje"]
+        if "irpf_importe" in fr.keys() and fr["irpf_importe"]:
+            f.irpf_importe = fr["irpf_importe"]
+        if not f.retencion_irpf and f.irpf_importe:
+            f.retencion_irpf = f.irpf_importe
+            f.retencion_pct = f.irpf_porcentaje
+        f.recargo_importe = (fr["recargo_importe"] if "recargo_importe" in fr.keys() else 0) or sum(
+            (l.recargo_linea for l in f.lineas))
+        f.total_a_pagar = (fr["total_a_pagar"] if "total_a_pagar" in fr.keys() and fr["total_a_pagar"] is not None
+                           else f.pendiente)
+        f.cobros = [{"fecha": c["fecha_cobro"], "importe": c["importe"], "forma_pago": c["forma_pago"]} for c in cobros]
 
         class C: pass
         c = C()

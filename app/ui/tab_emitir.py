@@ -246,6 +246,7 @@ class TabEmitir(QWidget):
         self.tabla.verticalHeader().setDefaultSectionSize(32)
         self.tabla.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         left.addWidget(self.tabla)
+
         left.addStretch()
 
         # ===== Columna derecha: resumen y opciones =====
@@ -261,9 +262,13 @@ class TabEmitir(QWidget):
         self.lbl_desglose = QLabel("")
         self.lbl_total = QLabel("Total factura: 0,00 €")
         self.lbl_total.setStyleSheet("font-size:20px; font-weight:bold; color:#4caf50;")
+        self.lbl_recargo = QLabel("Recargo de equivalencia: 0,00 €")
+        self.lbl_recargo.setStyleSheet("font-size:13px; color:#ffb300;")
+        self.lbl_recargo.setVisible(False)
         self.lbl_retencion = QLabel("Retención: 0,00 € · A cobrar del cliente: 0,00 €")
         self.lbl_retencion.setStyleSheet("color:#aaaaaa; font-size:13px;")
-        for l in (self.lbl_base, self.lbl_iva, self.lbl_desglose, self.lbl_total, self.lbl_retencion):
+        for l in (self.lbl_base, self.lbl_iva, self.lbl_desglose, self.lbl_total,
+                  self.lbl_recargo, self.lbl_retencion):
             l.setAlignment(Qt.AlignmentFlag.AlignRight)
             bv.addWidget(l)
         bv.addStretch()
@@ -447,7 +452,8 @@ class TabEmitir(QWidget):
         self.cliente_id = cid
         conn = get_connection()
         r = conn.execute("""SELECT id, nombre, apellidos, empresa, dni_cif, direccion, cp, ciudad,
-                            comunidad_autonoma, pais FROM clientes WHERE id=?""", (cid,)).fetchone()
+                            comunidad_autonoma, pais, recargo_equivalencia
+                            FROM clientes WHERE id=?""", (cid,)).fetchone()
         contacts = conn.execute("SELECT telefono, email FROM contactos_cliente WHERE cliente_id=?", (cid,)).fetchall()
         conn.close()
         if not r:
@@ -467,6 +473,9 @@ class TabEmitir(QWidget):
                  f"Teléfono: {tels or '-'}\n"
                  f"Email: {emails or '-'}")
         self.lbl_cli_datos.setText(datos)
+        if self.cliente_data.get("recargo_equivalencia"):
+            info(self, "Este cliente tiene activado el recargo de equivalencia. "
+                       "Se aplicará automáticamente al emitir la factura.")
 
     def add_producto(self):
         dlg = SelectorProductoDialog(self)
@@ -480,8 +489,11 @@ class TabEmitir(QWidget):
             # fetch nombre properly
             conn = get_connection()
             r = conn.execute("SELECT nombre FROM productos WHERE id=?", (data["id"],)).fetchone()
+            tr = conn.execute("SELECT porcentaje FROM tipos_iva WHERE id=?", (data["iva_id"],)).fetchone()
             conn.close()
             linea.concepto = r["nombre"]
+            pct_iva = tr["porcentaje"] if tr else linea.porcentaje_iva
+            linea.porcentaje_recargo = self._recargo_pct_para_iva(pct_iva)
             linea.recalcular()
             self.lineas.append(linea)
             self.refrescar_tabla()
@@ -495,6 +507,7 @@ class TabEmitir(QWidget):
         concepto = d["titulo"] + (("\n" + d["descripcion"]) if d["descripcion"] else "")
         linea = LineaFactura(concepto=concepto, cantidad=1.0, importe_base=d["importe_base"],
                              porcentaje_iva=float(d["porcentaje"]), tipo_iva_id=d["iva_id"])
+        linea.porcentaje_recargo = self._recargo_pct_para_iva(linea.porcentaje_iva)
         linea.recalcular()
         self.lineas.append(linea)
         self.refrescar_tabla()
@@ -530,11 +543,12 @@ class TabEmitir(QWidget):
             return
         iva_id = cmb.currentData()
         conn = get_connection()
-        r = conn.execute("SELECT porcentaje FROM tipos_iva WHERE id=?", (iva_id,)).fetchone()
+        r = conn.execute("SELECT porcentaje, recargo_porcentaje FROM tipos_iva WHERE id=?", (iva_id,)).fetchone()
         conn.close()
         pct = r["porcentaje"] if r else 21.0
+        rec = self._recargo_pct_para_iva(pct)
         linea = LineaFactura(concepto=concepto.strip(), cantidad=1.0, importe_base=base,
-                            porcentaje_iva=pct, tipo_iva_id=iva_id)
+                            porcentaje_iva=pct, porcentaje_recargo=rec, tipo_iva_id=iva_id)
         linea.recalcular()
         self.lineas.append(linea)
         self.refrescar_tabla()
@@ -607,6 +621,10 @@ class TabEmitir(QWidget):
 
     def recalcular_resumen(self, *_):
         f = Factura(lineas=self.lineas)
+        # Recargo de equivalencia: recalcular cada línea tras asignar el porcentaje
+        for l in f.lineas:
+            l.porcentaje_recargo = self._recargo_pct_para_iva(l.porcentaje_iva)
+            l.recalcular()
         f.recalcular_totales()
         pct = self.cmb_retencion.currentData() or 0
         f.aplicar_retencion(pct)
@@ -615,10 +633,39 @@ class TabEmitir(QWidget):
         desglose_txt = "  |  ".join(f"IVA {pct:g}%: {cuota:.2f} €" for pct, (b, cuota) in f.desglose_iva.items())
         self.lbl_desglose.setText(desglose_txt)
         self.lbl_total.setText(f"Total factura: {f.total_factura:.2f} €")
+        if f.recargo_importe and f.recargo_importe > 0:
+            self.lbl_recargo.setText(f"Recargo de equivalencia: {f.recargo_importe:.2f} €")
+            self.lbl_recargo.setVisible(True)
+        else:
+            self.lbl_recargo.setVisible(False)
         self.lbl_retencion.setText(
             f"Retención {pct:g}% ({f.retencion_irpf:.2f} €) · A cobrar del cliente: {f.pendiente:.2f} €"
         )
         self._totales_cache = f
+
+    def _recargo_activo(self):
+        # Recargo si está activo en empresa o en el cliente seleccionado
+        try:
+            conn = get_connection()
+            r = conn.execute("SELECT recargo_equivalencia_enabled FROM empresa WHERE id=1").fetchone()
+            conn.close()
+            emp_re = bool(r["recargo_equivalencia_enabled"]) if r and "recargo_equivalencia_enabled" in r.keys() else False
+        except Exception:
+            emp_re = False
+        cli_re = False
+        if self.cliente_data:
+            cli_re = bool(self.cliente_data.get("recargo_equivalencia"))
+        return emp_re or cli_re
+
+    def _recargo_pct_para_iva(self, pct):
+        if not self._recargo_activo():
+            return 0.0
+        mapa = {21: 5.2, 10: 1.4, 4: 0.5, 0: 0.0}
+        # buscar el más cercano
+        for k, v in mapa.items():
+            if abs(k - pct) < 0.01:
+                return v
+        return 0.0
 
     def emitir(self):
         if self.cliente_id is None:
@@ -636,6 +683,10 @@ class TabEmitir(QWidget):
                               producto_id=l.producto_id, tipo_iva_id=l.tipo_iva_id)
             nl.recalcular()
             f.lineas.append(nl)
+        # Recargo de equivalencia: recalcular cada línea tras asignar el porcentaje
+        for l in f.lineas:
+            l.porcentaje_recargo = self._recargo_pct_para_iva(l.porcentaje_iva)
+            l.recalcular()
         f.recalcular_totales()
         f.aplicar_retencion(self.cmb_retencion.currentData() or 0)
         # cliente nombre para confirmación
@@ -663,19 +714,23 @@ class TabEmitir(QWidget):
 
         # insert factura
         cur = conn.execute("""INSERT INTO facturas (numero, fecha_emision, cliente_id, base_imponible, total_iva,
-                              total_factura, retencion_irpf, estado, estado_cobro, pendiente, hash_registro, hash_anterior)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              total_factura, retencion_irpf, irpf_porcentaje, irpf_importe, total_a_pagar,
+                              recargo_importe, estado, estado_cobro, pendiente, hash_registro, hash_anterior)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (numero, date.today().isoformat(), self.cliente_id, f.base_imponible,
-                            f.total_iva, f.total_factura, f.retencion_irpf, "emitida", "no_cobrada", f.pendiente,
-                            hash_reg, hash_anterior))
+                            f.total_iva, f.total_factura, f.retencion_irpf, f.irpf_porcentaje,
+                            f.irpf_importe, f.total_a_pagar, f.recargo_importe, "emitida", "no_cobrada",
+                            f.pendiente, hash_reg, hash_anterior))
         factura_id = cur.lastrowid
         # lineas
         for i, l in enumerate(f.lineas):
             conn.execute("""INSERT INTO lineas_factura (factura_id, orden, producto_id, concepto, cantidad,
-                            importe_base, tipo_iva_id, porcentaje_iva, base_linea, iva_linea, total_linea)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                            importe_base, descuento, tipo_iva_id, porcentaje_iva, porcentaje_recargo,
+                            base_linea, iva_linea, recargo_linea, total_linea)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                          (factura_id, i, l.producto_id, l.concepto, l.cantidad, l.importe_base,
-                          l.tipo_iva_id, l.porcentaje_iva, l.base_linea, l.iva_linea, l.total_linea))
+                          l.descuento, l.tipo_iva_id, l.porcentaje_iva, l.porcentaje_recargo,
+                          l.base_linea, l.iva_linea, l.recargo_linea, l.total_linea))
         # desglose
         for pct, (base, cuota) in f.desglose_iva.items():
             # tipo_iva_id lookup

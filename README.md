@@ -2,12 +2,29 @@
 
 **CD Factu** es un programa de facturación sencilla para autónomos y micropymes, con integración de **Verifactu** (modalidad local: registros inalterables encadenados por hash, código QR de validación AEAT y exportación para el asesor).
 
-Esta es la versión para **Windows** (también hay workflow de compilación para Linux/AppImage).
+Esta es la versión para **Windows** (también hay workflow de compilación para Linux/AppImage; consulta la sección [Linux](#requisitos-del-sistema-linux)).
 
 ## Requisitos del sistema (Windows)
 - Windows 10 o superior.
 - No requiere instalación de Python (ejecutable incluido en la Release).
 - El programa se ejecuta directamente; la base de datos se crea automáticamente en `%APPDATA%\CD Factu\`.
+
+## Requisitos del sistema (Linux)
+- Distribución Linux de 64 bits (probado en Ubuntu 22.04+ y derivados).
+- Para el AppImage: `libfuse2` instalada:
+  ```bash
+  # Debian/Ubuntu
+  sudo apt install libfuse2
+  # Fedora
+  sudo dnf install fuse-libs
+  # Arch
+  sudo pacman -S fuse2
+  ```
+- Para ejecutar desde código fuente: Python 3.10+ y las librerías del sistema que exige PySide6 (libxcb, libxkbcommon, libgl, etc.):
+  ```bash
+  # Debian/Ubuntu
+  sudo apt install python3 python3-pip libxcb-cursor0 libxkbcommon-x11-0 libgl1
+  ```
 
 ## Características principales
 - Interfaz ultra-sencilla, con botones grandes y tema oscuro.
@@ -15,12 +32,14 @@ Esta es la versión para **Windows** (también hay workflow de compilación para
 - Emisión de facturas en PDF con QR Verifactu, cantidad, precio y descuento por línea.
 - Control de cobros y estado de pago.
 - **Retención de IRPF** en facturas emitidas y en facturas recibidas.
+- **Recargo de equivalencia** configurable por empresa y por cliente, con tipos automáticos (5,2 / 1,4 / 0,5 %) e impacto en PDF, totales y cobros.
 - **Gastos** (facturas recibidas) y balance trimestral (modelo 303).
 - **Balance anual (modelo 390 + previsión de IRPF)**.
 - Anulación/rectificación de facturas (sin borrar).
 - Copia de seguridad automática al cerrar, con botones **Backup** y **Restaurar**.
 - Verificación de versiones con auto-descarga desde GitHub Releases.
 - Funciona sin conexión a internet (datos locales).
+
 
 ## Capturas de pantalla
 
@@ -50,11 +69,22 @@ Esta es la versión para **Windows** (también hay workflow de compilación para
 
 ## Instalación
 
-### Opción 1: Ejecutable (recomendado, sin instalación)
+### Opción 1: Ejecutable de Windows (recomendado, sin instalación)
 1. Descarga el `.exe` desde la sección **Releases**.
 2. Ejecútalo con doble clic. Se crea la base de datos automáticamente en `%APPDATA%\CD Factu\`.
 
-### Opción 2: Desde código fuente
+### Opción 2: AppImage de Linux (recomendado, sin instalación)
+1. Descarga `CD-Factu-x86_64.AppImage` desde la sección **Releases**.
+2. Dale permisos de ejecución:
+   ```bash
+   chmod +x CD-Factu-x86_64.AppImage
+   ```
+3. Ejecútalo con doble clic o desde la terminal:
+   ```bash
+   ./CD-Factu-x86_64.AppImage
+   ```
+
+### Opción 3: Desde código fuente
 Requisitos: Python 3.10+ y las dependencias de `requirements.txt` (PySide6, reportlab, qrcode, Pillow).
 
 ```bat
@@ -66,25 +96,24 @@ python main.py
 
 > Nota: para compilar el ejecutable de Windows se usa `cryptography==44.0.3`.
 
-### Opción 3: Compilar ejecutable
-```bat
+### Opción 4: Compilar ejecutable
+```bash
 pip install pyinstaller
-build-windows.bat
+bash build-appimage.sh
 ```
-El ejecutable se genera en `dist\CD-Factu.exe`.
 
 ## Uso
-1. Ejecuta el programa (se crea la base de datos automáticamente en `%APPDATA%\CD Factu\`).
-2. Rellena "Mis datos de empresa" (con ayuda de tu asesor si es necesario). Hay tres páginas: datos, notas internas y Verifactu.
-3. Añade clientes, productos y servicios.
-4. Emite facturas desde "Emitir factura" (búsqueda inline de clientes o "Listado de clientes").
+1. Ejecuta el programa (se crea la base de datos automáticamente en `%APPDATA%\CD Factu\` en Windows o en `~/CD Factu/` en Linux).
+2. Rellena "Mis datos de empresa" (con ayuda de tu asesor si es necesario). Hay tres páginas: datos, notas internas y Verifactu; en la primera puedes activar el **recargo de equivalencia**.
+3. Añade clientes (con su propio recargo opcional), productos y servicios.
+4. Emite facturas desde "Emitir factura" (búsqueda inline de clientes o "Listado de clientes"), con retención IRPF y recargo automático.
 5. Consulta, imprime y gestiona facturas desde "Facturas emitidas".
 6. Apunta las facturas recibidas en "Gastos" y consulta los resultados en "Balance trimestral" y "Balance anual".
 7. Usa **Backup**/**Restaurar** en la cabecera para gestionar copias de seguridad.
 
 En la primera ejecución se ofrece cargar datos de ejemplo para probar el flujo.
 
-Los datos se guardan en `%APPDATA%\CD Factu\` y las copias de seguridad en `%USERPROFILE%\Desktop\Backup_Facturas`.
+En Linux los datos se guardan en `~/CD Factu/` y las copias de seguridad en `~/Desktop/Backup_Facturas` (o en `$HOME` si no existe el Escritorio).
 
 ## Verifactu
 - Modalidad local: no requiere certificado por parte del usuario final.
@@ -107,7 +136,19 @@ David Casas M.
 Integración y mantenimiento de esta rama: csjdeacon (fork).
 
 ## Versión
-0.0.7 (integración de las mejoras del autor v0.0.5/v0.0.6 con servicios, gastos, balances y retenciones del fork)
+0.1.2 (integración de las mejoras del autor v0.1.0/v0.1.1 con servicios, gastos, balances, retenciones y recargo de equivalencia del fork)
+
+---
+
+## Novedades de la versión 0.1.2
+
+- **Integración total con el autor (v0.1.0/v0.1.1):** se conservan simultáneamente sus mejoras y todas las de esta rama.
+- **Del autor (v0.1.0):** recargo de equivalencia activable por empresa y por cliente, ficha de cliente a dos columnas, campos `irpf_porcentaje`, `irpf_importe` y `total_a_pagar`, y bloque de cobros en el PDF y en el visor.
+- **Del autor (v0.1.1):** corrección de la emisión de facturas y versión mostrada en la pantalla de carga (`splash`). El splash de esta rama sigue sin quedarse encima de otras ventanas.
+- **De esta rama:** servicios, gastos, balance trimestral (modelo 303), balance anual (modelo 390 + previsión de IRPF), retenciones IRPF propias (selector 0/7/15/19/20/21 %), búsqueda inline de clientes, Verifactu con envío SOAP y botón **Verifactu / AEAT**.
+- **Compatibilidad:** los campos del autor pasan a ser alias de nuestro modelo (`retencion_irpf`, `retencion_pct`, `pendiente`); las facturas antiguas se reconcilian al migrar la base de datos.
+- **Correcciones añadidas:** el descuento por línea y el recargo de equivalencia ahora se guardan en la base de datos y se muestran al reimprimir una factura; el total de la factura incluye el recargo.
+- **Documentación:** se mantiene el README Windows del fork y se añaden las instrucciones Linux/AppImage del autor como sección adicional.
 
 ---
 

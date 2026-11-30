@@ -9,18 +9,21 @@ class LineaFactura:
     importe_base: float = 0.0       # unitario sin IVA
     porcentaje_iva: float = 21.0
     descuento: float = 0.0          # descuento en %
+    porcentaje_recargo: float = 0.0  # recargo de equivalencia en %
     producto_id: Optional[int] = None
     tipo_iva_id: Optional[int] = None
     # calculados
     base_linea: float = 0.0
     iva_linea: float = 0.0
+    recargo_linea: float = 0.0
     total_linea: float = 0.0
 
     def recalcular(self):
         base = self.cantidad * self.importe_base * (1 - (self.descuento or 0.0) / 100.0)
         self.base_linea = round(base, 2)
         self.iva_linea = round(self.base_linea * self.porcentaje_iva / 100.0, 2)
-        self.total_linea = round(self.base_linea + self.iva_linea, 2)
+        self.recargo_linea = round(self.base_linea * (self.porcentaje_recargo or 0.0) / 100.0, 2)
+        self.total_linea = round(self.base_linea + self.iva_linea + self.recargo_linea, 2)
 
 @dataclass
 class Factura:
@@ -39,6 +42,12 @@ class Factura:
     estado: str = "emitida"
     estado_cobro: str = "no_cobrada"
     pendiente: float = 0.0
+    # Alias de compatibilidad con los nombres usados por el autor en v0.1.0
+    irpf_porcentaje: float = 0.0       # = retencion_pct
+    irpf_importe: float = 0.0          # = retencion_irpf
+    recargo_importe: float = 0.0
+    total_a_pagar: float = 0.0         # = pendiente
+    cobros: list = field(default_factory=list)  # lista de dicts: fecha, importe, forma_pago
     pdf_path: Optional[str] = None
     hash_registro: str = ""
     hash_anterior: Optional[str] = None
@@ -48,8 +57,16 @@ class Factura:
     def recalcular_totales(self):
         self.base_imponible = round(sum(l.base_linea for l in self.lineas), 2)
         self.total_iva = round(sum(l.iva_linea for l in self.lineas), 2)
-        self.total_factura = round(self.base_imponible + self.total_iva, 2)
+        self.recargo_importe = round(sum(l.recargo_linea for l in self.lineas), 2)
+        self.total_factura = round(self.base_imponible + self.total_iva + self.recargo_importe, 2)
+        # Compatibilidad: si se alimentan los campos del autor, se aplica su retención
+        if not self.retencion_pct and self.irpf_porcentaje:
+            self.aplicar_retencion(self.irpf_porcentaje)
         self.pendiente = round(self.total_factura - self.retencion_irpf, 2)
+        # Alias de compatibilidad con los nombres del autor (v0.1.0)
+        self.irpf_porcentaje = self.retencion_pct
+        self.irpf_importe = self.retencion_irpf
+        self.total_a_pagar = self.pendiente
         # desglose por tipo de IVA
         d = {}
         for l in self.lineas:
@@ -65,3 +82,7 @@ class Factura:
         self.retencion_pct = round(float(pct or 0), 2)
         self.retencion_irpf = round(self.base_imponible * self.retencion_pct / 100.0, 2)
         self.pendiente = round(self.total_factura - self.retencion_irpf, 2)
+        # Mantener sincronizados los alias del autor
+        self.irpf_porcentaje = self.retencion_pct
+        self.irpf_importe = self.retencion_irpf
+        self.total_a_pagar = self.pendiente
