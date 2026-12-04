@@ -44,13 +44,13 @@ Esta es la versión para **Windows** (también hay workflow de compilación para
 
 ## Capturas de pantalla
 
-![Captura 1](docs/screenshots/Screenshot_1.jpg)
+![Menú principal](docs/screenshots/Screenshot_1.jpg)
 
-![Captura 2](docs/screenshots/Screenshot_2.jpg)
+![Acerca de](docs/screenshots/Screenshot_2.jpg)
 
-![Captura 3](docs/screenshots/Screenshot_3.jpg)
+![Balance Trimestral](docs/screenshots/Screenshot_3.jpg)
 
-![Captura 4](docs/screenshots/Screenshot_4.jpg)
+![Balance anual](docs/screenshots/Screenshot_4.jpg)
 
 ## Instalación
 
