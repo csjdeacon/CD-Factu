@@ -2,7 +2,7 @@
 
 - **Base del fork:** rama `servicios-balance-verifactu` @ **v0.1.2** (`b8852d3`)
 - **Base comparada:** autor @ `a33f503` (**v0.1.2** del autor, serie de commits desde `6ccfd83`)
-- **Fork:** `csjdeacon/CD-Factu`, rama `servicios-balance-verifactu` @ **v0.1.3** (pendiente de commit)
+- **Fork:** `csjdeacon/CD-Factu`, rama `servicios-balance-verifactu` @ **v0.1.3** (commit `4b89012`)
 - **Pull Request:** [#1](https://github.com/davidcasascompetenciadigital-prog/CD-Factu/pull/1)
 - **Fecha:** 2026-12-04
 
