@@ -1,7 +1,8 @@
 # app/ui/tab_facturas.py
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox,
-                               QAbstractItemView, QFileDialog, QDialog, QScrollArea, QFrame)
+                               QAbstractItemView, QFileDialog, QDialog, QScrollArea, QFrame,
+                               QInputDialog)
 from PySide6.QtCore import Qt
 import os
 import os
@@ -54,16 +55,21 @@ class VisorFacturaDialog(QDialog):
 
         # Líneas
         v.addWidget(QLabel("<b>Líneas:</b>"))
-        tabla = QTableWidget(0, 4)
-        tabla.setHorizontalHeaderLabels(["Concepto", "Base", "IVA %", "Total"])
+        tabla = QTableWidget(0, 6)
+        tabla.setHorizontalHeaderLabels(["Concepto", "Cant.", "Precio", "Dto.%", "IVA %", "Total"])
         tabla.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         tabla.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        total_desc = 0.0
         for i, l in enumerate(data["lineas"]):
             tabla.insertRow(i)
             tabla.setItem(i, 0, QTableWidgetItem(l.concepto))
-            it = QTableWidgetItem(f"{l.base_linea:.2f} €"); it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); tabla.setItem(i, 1, it)
-            it = QTableWidgetItem(f"{l.porcentaje_iva:.0f}%"); it.setTextAlignment(Qt.AlignmentFlag.AlignCenter); tabla.setItem(i, 2, it)
-            it = QTableWidgetItem(f"{l.total_linea:.2f} €"); it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); tabla.setItem(i, 3, it)
+            it = QTableWidgetItem(f"{l.cantidad:g}"); it.setTextAlignment(Qt.AlignmentFlag.AlignCenter); tabla.setItem(i, 1, it)
+            it = QTableWidgetItem(f"{l.importe_base:.2f} €"); it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); tabla.setItem(i, 2, it)
+            desc = getattr(l, "descuento", 0.0) or 0.0
+            total_desc += l.cantidad * l.importe_base * desc / 100.0
+            it = QTableWidgetItem(f"{desc:g}%"); it.setTextAlignment(Qt.AlignmentFlag.AlignCenter); tabla.setItem(i, 3, it)
+            it = QTableWidgetItem(f"{l.porcentaje_iva:.0f}%"); it.setTextAlignment(Qt.AlignmentFlag.AlignCenter); tabla.setItem(i, 4, it)
+            it = QTableWidgetItem(f"{l.total_linea:.2f} €"); it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter); tabla.setItem(i, 5, it)
         tabla.setMinimumHeight(120)
         v.addWidget(tabla)
 
@@ -73,7 +79,19 @@ class VisorFacturaDialog(QDialog):
             v.addWidget(QLabel(f"IVA {pct:.0f}%: base {base:.2f} € + cuota {cuota:.2f} €"))
 
         v.addWidget(QLabel(f"<b>Base imponible total: {f.base_imponible:.2f} €</b>"))
+        v.addWidget(QLabel(f"<b>Total descuento: {total_desc:.2f} €</b>"))
         v.addWidget(QLabel(f"<b>Total factura: {f.total_factura:.2f} €</b>"))
+        rec_imp = getattr(f, "recargo_importe", 0.0) or 0.0
+        if rec_imp and rec_imp > 0:
+            v.addWidget(QLabel(f"Recargo de equivalencia: {rec_imp:.2f} €"))
+        irpf_pct = getattr(f, "irpf_porcentaje", 0.0) or 0.0
+        irpf_imp = getattr(f, "irpf_importe", 0.0) or 0.0
+        if irpf_pct and irpf_pct > 0:
+            v.addWidget(QLabel(f"Retención IRPF ({irpf_pct:g}%): -{irpf_imp:.2f} €"))
+            tp = getattr(f, "total_a_pagar", None)
+            if tp is None:
+                tp = f.total_factura - irpf_imp
+            v.addWidget(QLabel(f"<b>Total a pagar: {tp:.2f} €</b>"))
 
         # Cobros
         v.addWidget(QLabel("<b>Cobros:</b>"))
@@ -81,6 +99,14 @@ class VisorFacturaDialog(QDialog):
         etiqueta = {"pagada": "Pagada", "parcial": "Parcial", "no_cobrada": "Pendiente"}.get(estado, estado)
         v.addWidget(QLabel(f"Estado de cobro: {etiqueta}"))
         v.addWidget(QLabel(f"Pendiente: {getattr(f, 'pendiente', 0.0):.2f} €"))
+        if getattr(f, "factura_original_id", None):
+            v.addWidget(QLabel(f"<b>Rectificativa de la factura Nº {getattr(f,'factura_original_numero',None) or f.factura_original_id}</b>"))
+            if getattr(f, "tipo_rectificativa", None):
+                v.addWidget(QLabel(f"Tipo: {f.tipo_rectificativa} - {'sustitución' if f.metodo_rectificativa=='S' else 'diferencias'}"))
+            if getattr(f, "motivo_rectificacion", None):
+                v.addWidget(QLabel(f"Motivo: {f.motivo_rectificacion}"))
+        if getattr(f, "rectificativa_numero", None):
+            v.addWidget(QLabel(f"<b>Rectificada por la factura Nº {f.rectificativa_numero}</b>"))
         cobros = getattr(f, "cobros", None) or []
         if cobros:
             for c in cobros:
@@ -136,44 +162,71 @@ class TabFacturas(QWidget):
         self.tabla.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tabla.setMinimumHeight(320)
         self.tabla.itemDoubleClicked.connect(self.ver_factura)
+        self.filtro_rect = None  # None=todas, 'rect'=rectificativas, 'orig'=rectificadas
         self.tabla.setColumnWidth(0, 30)
         self.tabla.setColumnWidth(2, 90)
         v.addWidget(self.tabla)
 
-        row = QHBoxLayout()
+        row1 = QHBoxLayout()
         btn_ver = big_button("Ver factura", "primary")
         btn_ver.clicked.connect(self.ver_factura)
-        row.addWidget(btn_ver)
+        row1.addWidget(btn_ver)
         btn_imp = big_button("Imprimir PDF", "primary")
         btn_imp.clicked.connect(self.imprimir_seleccionadas)
-        row.addWidget(btn_imp)
+        row1.addWidget(btn_imp)
         btn_cobro = big_button("Registrar cobro", "primary")
         btn_cobro.clicked.connect(self.registrar_cobro)
-        row.addWidget(btn_cobro)
-        btn_anular = big_button("Anular / Rectificar", "danger")
-        btn_anular.clicked.connect(self.anular)
-        row.addWidget(btn_anular)
-        btn_export = big_button("Exportar para mi asesor", "secondary")
+        row1.addWidget(btn_cobro)
+        btn_export = big_button("Exportar asesor", "secondary")
         btn_export.clicked.connect(self.exportar)
-        row.addWidget(btn_export)
+        row1.addWidget(btn_export)
         btn_help = big_button("?", "secondary"); btn_help.setFixedWidth(60)
         btn_help.clicked.connect(lambda: help_popup(self, ayuda("facturas")))
-        row.addWidget(btn_help)
-        row.addStretch()
-        v.addLayout(row)
+        row1.addWidget(btn_help)
+        row1.addStretch()
+        v.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        btn_anular = big_button("Anular", "danger")
+        btn_anular.clicked.connect(self.anular)
+        row2.addWidget(btn_anular)
+        btn_rectificar = big_button("Rectificar", "primary")
+        btn_rectificar.clicked.connect(self.rectificar)
+        row2.addWidget(btn_rectificar)
+        btn_rects = big_button("Rectificativas", "secondary")
+        btn_rects.clicked.connect(lambda: self._set_filtro_rect("rect"))
+        row2.addWidget(btn_rects)
+        btn_origs = big_button("Rectificadas", "secondary")
+        btn_origs.clicked.connect(lambda: self._set_filtro_rect("orig"))
+        row2.addWidget(btn_origs)
+        btn_todas = big_button("Todas", "secondary")
+        btn_todas.clicked.connect(lambda: self._set_filtro_rect(None))
+        row2.addWidget(btn_todas)
+        row2.addStretch()
+        v.addLayout(row2)
         v.addStretch()
 
+        self.refrescar()
+
+    def _set_filtro_rect(self, modo):
+        self.filtro_rect = modo
         self.refrescar()
 
     def refrescar(self):
         self.tabla.setRowCount(0)
         conn = get_connection()
+        where = ""
+        params = []
+        if self.filtro_rect == "rect":
+            where = " WHERE f.factura_original_id IS NOT NULL"
+        elif self.filtro_rect == "orig":
+            where = " WHERE f.estado='rectificada'"
         rows = conn.execute("""
             SELECT f.id, f.fecha_emision, f.numero, f.base_imponible, f.total_iva, f.total_factura,
-                   f.estado, f.estado_cobro, f.pdf_path, c.nombre, c.apellidos, c.empresa, c.dni_cif
+                   f.estado, f.estado_cobro, f.pdf_path, c.nombre, c.apellidos, c.empresa, c.dni_cif,
+                   f.factura_original_id
             FROM facturas f JOIN clientes c ON c.id=f.cliente_id
-            ORDER BY f.fecha_emision DESC, f.id DESC
-        """).fetchall()
+        """ + where + " ORDER BY f.fecha_emision DESC, f.id DESC").fetchall()
         conn.close()
         for i, r in enumerate(rows):
             self.tabla.insertRow(i)
@@ -210,6 +263,10 @@ class TabFacturas(QWidget):
             estado = r["estado_cobro"]
             if r["estado"] == "anulada":
                 estado = "Anulada"
+            elif r["estado"] == "rectificada":
+                estado = "Rectificada"
+            elif "factura_original_id" in r.keys() and r["factura_original_id"]:
+                estado = "Rectificativa"
             elif estado == "pagada":
                 estado = "Pagada"
             elif estado == "parcial":
@@ -238,6 +295,20 @@ class TabFacturas(QWidget):
         cobros = conn.execute("SELECT fecha_cobro, importe, forma_pago FROM cobros WHERE factura_id=? ORDER BY id", (fid,)).fetchall()
         reg = conn.execute("SELECT qr_payload FROM registros_facturacion WHERE factura_id=? LIMIT 1", (fid,)).fetchone()
         emp = conn.execute("SELECT * FROM empresa WHERE id=1").fetchone()
+        _orig_numero = None
+        _orig_fecha = None
+        _rect_numero = None
+        _fid = fr["id"]
+        _orig_id = fr["factura_original_id"] if "factura_original_id" in fr.keys() else None
+        if _orig_id:
+            orow = conn.execute("SELECT numero, fecha_emision FROM facturas WHERE id=?", (_orig_id,)).fetchone()
+            if orow:
+                _orig_numero = orow["numero"]
+                _orig_fecha = orow["fecha_emision"]
+        if fr["estado"] == "rectificada":
+            rrow = conn.execute("SELECT numero FROM facturas WHERE factura_original_id=? ORDER BY id DESC LIMIT 1", (_fid,)).fetchone()
+            if rrow:
+                _rect_numero = rrow["numero"]
         conn.close()
 
         f = Factura()
@@ -247,13 +318,36 @@ class TabFacturas(QWidget):
         f.lineas = []
         for l in lineas:
             nl = LineaFactura(concepto=l["concepto"], cantidad=l["cantidad"], importe_base=l["importe_base"],
-                              porcentaje_iva=l["porcentaje_iva"], producto_id=l["producto_id"],
-                              tipo_iva_id=l["tipo_iva_id"])
-            nl.base_linea = l["base_linea"]; nl.iva_linea = l["iva_linea"]; nl.total_linea = l["total_linea"]
+                              porcentaje_iva=l["porcentaje_iva"],
+                              porcentaje_recargo=(l["porcentaje_recargo"] if "porcentaje_recargo" in l.keys() else 0.0),
+                              producto_id=l["producto_id"], tipo_iva_id=l["tipo_iva_id"])
+            nl.base_linea = l["base_linea"]; nl.iva_linea = l["iva_linea"]
+            nl.recargo_linea = (l["recargo_linea"] if "recargo_linea" in l.keys() else 0.0)
+            nl.total_linea = l["total_linea"]
             f.lineas.append(nl)
         f.desglose_iva = {d["porcentaje"]: (d["base"], d["cuota"]) for d in desglose}
         f.estado_cobro = fr["estado_cobro"]
         f.pendiente = fr["pendiente"]
+        f.irpf_porcentaje = fr["irpf_porcentaje"] if "irpf_porcentaje" in fr.keys() else 0.0
+        f.irpf_importe = fr["irpf_importe"] if "irpf_importe" in fr.keys() else 0.0
+        f.recargo_importe = fr["recargo_importe"] if "recargo_importe" in fr.keys() else 0.0
+        f.total_a_pagar = fr["total_a_pagar"] if "total_a_pagar" in fr.keys() else f.total_factura - f.irpf_importe
+        f.factura_original_id = fr["factura_original_id"] if "factura_original_id" in fr.keys() else None
+        f.factura_original_numero = _orig_numero
+        f.factura_original_fecha = _orig_fecha
+        f.rectificativa_numero = _rect_numero
+        f.motivo_rectificacion = fr["motivo_rectificacion"] if "motivo_rectificacion" in fr.keys() else None
+        f.tipo_rectificativa = fr["tipo_rectificativa"] if "tipo_rectificativa" in fr.keys() else None
+        f.metodo_rectificativa = fr["metodo_rectificativa"] if "metodo_rectificativa" in fr.keys() else None
+        if f.factura_original_id:
+            orow = conn.execute("SELECT numero, fecha_emision FROM facturas WHERE id=?", (f.factura_original_id,)).fetchone()
+            if orow:
+                f.factura_original_numero = orow["numero"]
+                f.factura_original_fecha = orow["fecha_emision"]
+        if f.estado == "rectificada":
+            rrow = conn.execute("SELECT numero FROM facturas WHERE factura_original_id=? ORDER BY id DESC LIMIT 1", (fid,)).fetchone()
+            if rrow:
+                f.rectificativa_numero = rrow["numero"]
         f.cobros = [{"fecha": c["fecha_cobro"], "importe": c["importe"], "forma_pago": c["forma_pago"]} for c in cobros]
 
         class C: pass
@@ -403,7 +497,7 @@ class TabFacturas(QWidget):
         hash_reg = hash_registro_factura(r["numero"] + "-ANUL", r["fecha_emision"], emp["nif"], nif_rec,
                                         r["base_imponible"], r["total_factura"], hash_anterior)
         from ..services.hash_chain import qr_payload_url
-        qr_payload = qr_payload_url(r["numero"] + "-ANUL", emp["nif"], hash_reg)
+        qr_payload = qr_payload_url(r["numero"] + "-ANUL", emp["nif"], r["fecha_emision"], r["total_factura"], False)
         conn.execute("""INSERT INTO registros_facturacion (factura_id, tipo, numero_factura, fecha_emision,
                         nif_emisor, nif_receptor, base_imponible, total_factura, hash_registro,
                         hash_anterior, qr_payload) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
@@ -413,6 +507,52 @@ class TabFacturas(QWidget):
         conn.close()
         info(self, "Factura anulada. Todo correcto.")
         self.refrescar()
+
+    def rectificar(self):
+        data = self._fila_seleccionada()
+        if not data:
+            return
+        fid, _ = data
+        conn = get_connection()
+        r = conn.execute("SELECT * FROM facturas WHERE id=?", (fid,)).fetchone()
+        conn.close()
+        if not r or r["estado"] != "emitida":
+            error(self, "Solo se pueden rectificar facturas emitidas.")
+            return
+        if not confirm(self, "¿Emitir una factura rectificativa de esta factura?"):
+            return
+        from ..ui.widgets import info as _info
+        _info(self, "Motivos legales de rectificación (VeriFactu):\n\n"
+                    "R1 - Error fundado en derecho o causas del art. 80 LIVA "
+                    "(descuentos posteriores, devoluciones, tipo de IVA mal aplicado, etc.).\n"
+                    "R2 - Cliente en concurso de acreedores.\n"
+                    "R3 - Crédito incobrable (tras los plazos y reclamación legales).\n"
+                    "R4 - Resto de casos (datos no monetarios erróneos, otras causas).\n"
+                    "R5 - Rectificación de una factura simplificada (ticket).\n\n"
+                    "Método: por sustitución (S) reemplaza la original completa; "
+                    "por diferencias (I) solo registra el ajuste.")
+        codigos = ["R1 - Error fundado en derecho / art. 80 LIVA",
+                   "R2 - Concurso de acreedores",
+                   "R3 - Crédito incobrable",
+                   "R4 - Resto de casos",
+                   "R5 - Rectificativa de factura simplificada"]
+        cod, ok = QInputDialog.getItem(self, "Tipo de rectificativa", "Código:", codigos, 3, False)
+        if not ok:
+            return
+        codigo = cod.split(" ")[0]
+        met, ok = QInputDialog.getItem(self, "Método", "Método:",
+                                       ["Por sustitución (S)", "Por diferencias (I)"], 0, False)
+        if not ok:
+            return
+        metodo = "S" if met.startswith("Por sustitución") else "I"
+        motivo, ok = QInputDialog.getText(self, "Motivo", "Motivo de la rectificación:")
+        if not ok:
+            return
+        motivo = motivo.strip() or "Rectificación"
+        try:
+            self.parent.tab_emitir.cargar_rectificativa(fid, codigo, metodo, motivo)
+        except Exception as e:
+            error(self, f"No se pudo abrir la rectificativa: {e}")
 
     def exportar(self):
         from PySide6.QtWidgets import QFileDialog
