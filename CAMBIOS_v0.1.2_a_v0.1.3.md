@@ -57,8 +57,8 @@ ni Verifactu del fork.
 
 - `python -m compileall -q app main.py`.
 - Smoke test headless con base temporal: migraciones, columnas de rectificación, inserción de factura original
-  y rectificativa, generación de PDF con bloque de rectificativa y existence de los hooks de UI.
-- Pendiente: revisión final del README antes de publicar, commit/tag, push, CI, release y PR.
+  y rectificativa, generación de PDF con bloque de rectificativa y existencia de los hooks de UI.
+- Revisión visual del README y de `docs/screenshots`; commit de integración, tag anotado `v0.1.3`, push a `origin` y compilación del ejecutable portable.
 
 ## Aviso fiscal
 
