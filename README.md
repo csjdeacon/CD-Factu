@@ -35,7 +35,8 @@ Esta es la versión para **Windows** (también hay workflow de compilación para
 - **Recargo de equivalencia** configurable por empresa y por cliente, con tipos automáticos (5,2 / 1,4 / 0,5 %) e impacto en PDF, totales y cobros.
 - **Gastos** (facturas recibidas) y balance trimestral (modelo 303).
 - **Balance anual (modelo 390 + previsión de IRPF)**.
-- Anulación/rectificación de facturas (sin borrar).
+- Anulación de facturas y emisión de **facturas rectificativas** (R1–R5, por sustitución o por diferencias), con numeración separada, referencia a la original y PDF específico.
+- Filtros en el listado: todas / rectificativas / rectificadas.
 - Copia de seguridad automática al cerrar, con botones **Backup** y **Restaurar**.
 - Verificación de versiones con auto-descarga desde GitHub Releases.
 - Funciona sin conexión a internet (datos locales).
@@ -43,29 +44,13 @@ Esta es la versión para **Windows** (también hay workflow de compilación para
 
 ## Capturas de pantalla
 
-### Menú principal
-![Menú principal](docs/screenshots/01_menu_principal.png)
+![Captura 1](docs/screenshots/Screenshot_1.jpg)
 
-### Mis datos de empresa
-![Mis datos de empresa](docs/screenshots/02_datos_empresa.png)
+![Captura 2](docs/screenshots/Screenshot_2.jpg)
 
-### Clientes
-![Clientes](docs/screenshots/03_clientes.png)
+![Captura 3](docs/screenshots/Screenshot_3.jpg)
 
-### Productos
-![Productos](docs/screenshots/04_productos.png)
-
-### Emitir factura
-![Emitir factura](docs/screenshots/05_emitir_factura.png)
-
-### Facturas emitidas
-![Facturas emitidas](docs/screenshots/06_facturas_emitidas.png)
-
-### Certificado Verifactu
-![Certificado Verifactu](docs/screenshots/07_certificado_verifactu.png)
-
-### Factura generada (PDF)
-![Factura generada](docs/screenshots/08_factura_ejemplo.png)
+![Captura 4](docs/screenshots/Screenshot_4.jpg)
 
 ## Instalación
 
@@ -110,10 +95,12 @@ bash build-appimage.sh
 5. Consulta, imprime y gestiona facturas desde "Facturas emitidas".
 6. Apunta las facturas recibidas en "Gastos" y consulta los resultados en "Balance trimestral" y "Balance anual".
 7. Usa **Backup**/**Restaurar** en la cabecera para gestionar copias de seguridad.
+8. Balance Trimestral, para rellenar el modelo 303
+9. Balance Anual, Resumen anual del año, ingresos, gastos, iva etc...
 
 En la primera ejecución se ofrece cargar datos de ejemplo para probar el flujo.
 
-En Linux los datos se guardan en `~/CD Factu/` y las copias de seguridad en `~/Desktop/Backup_Facturas` (o en `$HOME` si no existe el Escritorio).
+
 
 ## Verifactu
 - Modalidad local: no requiere certificado por parte del usuario final.
@@ -136,7 +123,19 @@ David Casas M.
 Integración y mantenimiento de esta rama: csjdeacon (fork).
 
 ## Versión
-0.1.2 (integración de las mejoras del autor v0.1.0/v0.1.1 con servicios, gastos, balances, retenciones y recargo de equivalencia del fork)
+0.1.3 (integración de las mejoras del autor v0.1.2 con servicios, gastos, balances, retenciones, recargo de equivalencia y Verifactu del fork)
+
+---
+
+## Novedades de la versión 0.1.3
+
+- **Integración con el autor (v0.1.2):** se incorpora su sistema de facturas rectificativas conservando todas las funciones del fork.
+- **Facturas rectificativas (R1–R5):** selección del motivo legal (R1 a R5), método por sustitución (S) o por diferencias (I), motivo libre y carga de la factura original como base editable.
+- **Numeración y trazabilidad:** las rectificativas usan numeración separada por año, guardan serie `R`, referencia a la factura original (`factura_original_id`, tipo, método y motivo) y marcan la original como `rectificada`.
+- **PDF y visor:** la rectificativa muestra el tipo/método, la referencia “Rectifica a la factura Nº…” y el motivo; el visor indica si una factura es rectificativa o si fue rectificada por otra.
+- **Listado de facturas:** nuevos filtros **Todas / Rectificativas / Rectificadas** y botones separados **Anular** y **Rectificar** (sin perder **Verifactu / AEAT**).
+- **Compatibilidad con el fork:** la rectificativa mantiene retención IRPF, recargo de equivalencia, descuento por línea, servicios, cobros y envío/registro Verifactu del fork.
+- **Base de datos:** migración automática para `tipo_rectificativa` y `metodo_rectificativa` en facturas (y compatibilidad con columnas de rectificación ya existentes).
 
 ---
 

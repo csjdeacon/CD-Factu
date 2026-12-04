@@ -80,6 +80,10 @@ def init_db() -> None:
         conn.execute("ALTER TABLE facturas ADD COLUMN total_a_pagar REAL")
     if "recargo_importe" not in fcols:
         conn.execute("ALTER TABLE facturas ADD COLUMN recargo_importe REAL DEFAULT 0")
+    if "tipo_rectificativa" not in fcols:
+        conn.execute("ALTER TABLE facturas ADD COLUMN tipo_rectificativa TEXT")
+    if "metodo_rectificativa" not in fcols:
+        conn.execute("ALTER TABLE facturas ADD COLUMN metodo_rectificativa TEXT")
 
     # Migración lineas_factura: descuento (v0.0.6) y recargo de equivalencia (v0.1.0)
     lcols = [r["name"] for r in conn.execute("PRAGMA table_info(lineas_factura)").fetchall()]

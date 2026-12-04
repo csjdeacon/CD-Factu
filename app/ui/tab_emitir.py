@@ -189,6 +189,10 @@ class TabEmitir(QWidget):
         self.cliente_id = None
         self.cliente_data = None
         self.lineas = []
+        self.rect_original_id = None
+        self.rect_codigo = None
+        self.rect_metodo = None
+        self.rect_motivo = None
         outer = QHBoxLayout(self)
         outer.setSpacing(16)
 
@@ -667,6 +671,69 @@ class TabEmitir(QWidget):
                 return v
         return 0.0
 
+    def cargar_rectificativa(self, fid, codigo, metodo, motivo):
+        """Carga una factura emitida como base para emitir su rectificativa (R1-R5)."""
+        conn = get_connection()
+        r = conn.execute("SELECT * FROM facturas WHERE id=?", (fid,)).fetchone()
+        if not r:
+            conn.close()
+            return
+        cid = r["cliente_id"]
+        conn.execute("SELECT * FROM clientes WHERE id=?", (cid,)).fetchone()
+        self._set_cliente(cid)
+        self.lineas = []
+        for lr in conn.execute("SELECT * FROM lineas_factura WHERE factura_id=? ORDER BY orden", (fid,)).fetchall():
+            l = LineaFactura(
+                concepto=lr["concepto"] or "",
+                cantidad=lr["cantidad"] or 1.0,
+                importe_base=lr["importe_base"] or 0.0,
+                porcentaje_iva=lr["porcentaje_iva"] or 21.0,
+                descuento=(lr["descuento"] if "descuento" in lr.keys() else 0) or 0.0,
+                porcentaje_recargo=(lr["porcentaje_recargo"] if "porcentaje_recargo" in lr.keys() else 0) or 0.0,
+                producto_id=lr["producto_id"],
+                tipo_iva_id=lr["tipo_iva_id"],
+            )
+            l.recalcular()
+            self.lineas.append(l)
+        conn.close()
+
+        self.rect_original_id = fid
+        self.rect_codigo = codigo
+        self.rect_metodo = metodo
+        self.rect_motivo = motivo
+
+        # Restaurar retención de la original en el combo del fork
+        pct = 0.0
+        if "retencion_irpf" in r.keys() and (r["retencion_irpf"] or 0) and (r["base_imponible"] or 0):
+            pct = round((r["retencion_irpf"] / r["base_imponible"]) * 100, 2)
+        elif "irpf_porcentaje" in r.keys() and r["irpf_porcentaje"]:
+            pct = float(r["irpf_porcentaje"])
+        idx = 0
+        for i in range(self.cmb_retencion.count()):
+            if abs(float(self.cmb_retencion.itemData(i) or 0) - pct) < 0.01:
+                idx = i
+                break
+        self.cmb_retencion.setCurrentIndex(idx)
+
+        if self.cliente_data:
+            nombre = self.cliente_data.get("empresa") or f"{self.cliente_data.get('nombre','')} {self.cliente_data.get('apellidos') or ''}".strip()
+            self.lbl_cliente.setText(f"{nombre} (rectificativa de {r['numero']})")
+
+        self.refrescar_tabla()
+        self.recalcular_resumen()
+        info(self, f"Factura {r['numero']} cargada como rectificativa ({codigo}, {'sustitución' if metodo=='S' else 'diferencias'}).\n"
+                   "Revisa los datos y pulsa 'Emitir factura' para generar la rectificativa.")
+        try:
+            if hasattr(self.parent, 'stack'):
+                self.parent.stack.setCurrentWidget(self.parent.tab_emitir)
+            elif hasattr(self.parent, 'tabs'):
+                for i in range(self.parent.tabs.count()):
+                    if self.parent.tabs.widget(i) is self:
+                        self.parent.tabs.setCurrentIndex(i)
+                        break
+        except Exception:
+            pass
+
     def emitir(self):
         if self.cliente_id is None:
             error(self, "Falta elegir un cliente. Pulsa 'Elegir cliente'.")
@@ -697,13 +764,30 @@ class TabEmitir(QWidget):
         # número de factura
         conn = get_connection()
         año = date.today().year
-        cur = conn.execute("SELECT COUNT(*) AS c FROM facturas WHERE strftime('%Y', fecha_emision)=?", (str(año),))
+        es_rect = self.rect_original_id is not None
+        if es_rect:
+            cur = conn.execute(
+                "SELECT COUNT(*) AS c FROM facturas WHERE strftime('%Y', fecha_emision)=? "
+                "AND factura_original_id IS NOT NULL", (str(año),))
+        else:
+            cur = conn.execute(
+                "SELECT COUNT(*) AS c FROM facturas WHERE strftime('%Y', fecha_emision)=? "
+                "AND (factura_original_id IS NULL OR factura_original_id=0)", (str(año),))
         seq = (cur.fetchone()["c"] or 0) + 1
         numero = f"{año}-{seq:06d}"
         # hash anterior
         last = conn.execute("SELECT hash_registro FROM registros_facturacion ORDER BY id DESC LIMIT 1").fetchone()
         hash_anterior = last["hash_registro"] if last else None
         nif_receptor = self.cliente_data.get("dni_cif") or ""
+        if es_rect:
+            orow = conn.execute("SELECT numero, fecha_emision FROM facturas WHERE id=?", (self.rect_original_id,)).fetchone()
+            if orow:
+                f.factura_original_numero = orow["numero"]
+                f.factura_original_fecha = orow["fecha_emision"]
+            f.factura_original_id = self.rect_original_id
+            f.motivo_rectificacion = self.rect_motivo
+            f.tipo_rectificativa = self.rect_codigo
+            f.metodo_rectificativa = self.rect_metodo
         # nif emisor
         emp = conn.execute("SELECT nif, verifactu_enabled FROM empresa WHERE id=1").fetchone()
         nif_emisor = (emp["nif"] if emp else "") or ""
@@ -713,14 +797,17 @@ class TabEmitir(QWidget):
         qr_payload = qr_payload_url(numero, nif_emisor, date.today().isoformat(), f.total_factura, verificable)
 
         # insert factura
+        serie = "R" if es_rect else "A"
         cur = conn.execute("""INSERT INTO facturas (numero, fecha_emision, cliente_id, base_imponible, total_iva,
                               total_factura, retencion_irpf, irpf_porcentaje, irpf_importe, total_a_pagar,
-                              recargo_importe, estado, estado_cobro, pendiente, hash_registro, hash_anterior)
-                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                              recargo_importe, estado, estado_cobro, pendiente, hash_registro, hash_anterior,
+                              serie, factura_original_id, motivo_rectificacion, tipo_rectificativa, metodo_rectificativa)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (numero, date.today().isoformat(), self.cliente_id, f.base_imponible,
                             f.total_iva, f.total_factura, f.retencion_irpf, f.irpf_porcentaje,
                             f.irpf_importe, f.total_a_pagar, f.recargo_importe, "emitida", "no_cobrada",
-                            f.pendiente, hash_reg, hash_anterior))
+                            f.pendiente, hash_reg, hash_anterior,
+                            serie, self.rect_original_id, self.rect_motivo, self.rect_codigo, self.rect_metodo))
         factura_id = cur.lastrowid
         # lineas
         for i, l in enumerate(f.lineas):
@@ -739,12 +826,16 @@ class TabEmitir(QWidget):
             conn.execute("""INSERT INTO desglose_iva_factura (factura_id, tipo_iva_id, porcentaje, base, cuota)
                             VALUES (?,?,?,?,?)""", (factura_id, tid, pct, base, cuota))
         # registro facturacion
+        tipo_registro = "rectificacion" if es_rect else "alta"
         conn.execute("""INSERT INTO registros_facturacion (factura_id, tipo, numero_factura, fecha_emision,
                         nif_emisor, nif_receptor, base_imponible, total_factura, hash_registro,
                         hash_anterior, qr_payload)
                         VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-                     (factura_id, "alta", numero, date.today().isoformat(), nif_emisor, nif_receptor,
+                     (factura_id, tipo_registro, numero, date.today().isoformat(), nif_emisor, nif_receptor,
                       f.base_imponible, f.total_factura, hash_reg, hash_anterior, qr_payload))
+        if es_rect:
+            conn.execute("UPDATE facturas SET estado='rectificada' WHERE id=? AND estado='emitida'",
+                         (self.rect_original_id,))
         conn.commit()
 
         # QR
@@ -812,6 +903,10 @@ class TabEmitir(QWidget):
         self.lineas = []
         self.cliente_id = None
         self.cliente_data = None
+        self.rect_original_id = None
+        self.rect_codigo = None
+        self.rect_metodo = None
+        self.rect_motivo = None
         self.lbl_cliente.setText("Ningún cliente seleccionado")
         self.lbl_cli_datos.setText("Ningún cliente seleccionado")
         self.refrescar_tabla()

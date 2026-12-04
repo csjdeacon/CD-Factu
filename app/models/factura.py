@@ -53,6 +53,11 @@ class Factura:
     hash_anterior: Optional[str] = None
     factura_original_id: Optional[int] = None
     motivo_rectificacion: Optional[str] = None
+    tipo_rectificativa: Optional[str] = None    # R1..R5
+    metodo_rectificativa: Optional[str] = None  # S (sustitución) / I (diferencias)
+    factura_original_numero: Optional[str] = None
+    factura_original_fecha: Optional[str] = None
+    rectificativa_numero: Optional[str] = None
 
     def recalcular_totales(self):
         self.base_imponible = round(sum(l.base_linea for l in self.lineas), 2)
